@@ -3,6 +3,10 @@ import Foundation
 
 enum AnalyticsEvent {
     static let perguntaVisualizada = "Pergunta Visualizada"
+    static let notificacaoDiariaAberta = "Notificação Diária Aberta"
+    static let estadoNotificacaoVerificado = "Estado de Notificação Verificado"
+    static let permissaoNotificacaoRespondida = "Permissão de Notificação Respondida"
+    static let leituraConcluida = "Leitura Concluída"
 }
 
 enum AnalyticsService {
@@ -17,6 +21,16 @@ enum AnalyticsService {
     )
 
     static func track(_ eventName: String, properties: [String: Any]? = nil) {
-        amplitude.track(eventType: eventName, eventProperties: properties)
+        var enriched = properties ?? [:]
+        let calendar = Calendar.current
+        let now = Date()
+        enriched["hora_local"] = calendar.component(.hour, from: now)
+        enriched["dia_semana_local"] = calendar.component(.weekday, from: now)
+        #if DEBUG
+        enriched["ambiente"] = "development"
+        #else
+        enriched["ambiente"] = "production"
+        #endif
+        amplitude.track(eventType: eventName, eventProperties: enriched)
     }
 }

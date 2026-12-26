@@ -142,18 +142,10 @@ struct HomeView: View {
         Task { @MainActor in
             defer { isPreparingShare = false }
 
-            guard let image = InstagramStoriesShareService.renderShareImage(
-                for: dailyQuestion,
-                isDailyQuestion: true
-            ) else {
+            guard InstagramStoriesShareService.shareQuestion(dailyQuestion, isDailyQuestion: true) else {
                 shareErrorMessage = "Falha ao montar o card da pergunta do dia."
                 return
             }
-
-            InstagramStoriesShareService.presentSystemShareSheet(
-                image: image,
-                message: InstagramStoriesShareService.message(for: dailyQuestion, isDailyQuestion: true)
-            )
         }
     }
 

@@ -5,18 +5,46 @@ enum DailyQuestionNotificationService {
     static let notificationPrefix = "daily-question"
     static let daysToSchedule = 30
     static let questionNumberKey = "questionNumber"
+    private static let analyticsIDKey = "analyticsNotificationID"
+    private static let observedDeliveryKey = "dailyQuestion.analyticsObservedDeliveries"
+    private static let deliveryLock = NSLock()
 
     static func requestAuthorization() async -> Bool {
         let center = UNUserNotificationCenter.current()
+        let granted: Bool
         do {
-            return try await center.requestAuthorization(options: [.alert, .sound, .badge])
+            granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
         } catch {
+            AnalyticsService.track(AnalyticsEvent.permissaoNotificacaoRespondida, properties: ["status": "error"])
             return false
         }
+        let status = await center.notificationSettings().authorizationStatus
+        let properties = statusProperties(status)
+        AnalyticsService.track(AnalyticsEvent.permissaoNotificacaoRespondida, properties: properties)
+        AnalyticsService.track(AnalyticsEvent.estadoNotificacaoVerificado, properties: properties)
+        return granted
     }
 
     static func authorizationStatus() async -> UNAuthorizationStatus {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    static func trackAuthorizationStatus() async {
+        let status = await authorizationStatus()
+        AnalyticsService.track(AnalyticsEvent.estadoNotificacaoVerificado, properties: statusProperties(status))
+    }
+
+    private static func statusProperties(_ status: UNAuthorizationStatus) -> [String: Any] {
+        let value: String
+        switch status {
+        case .notDetermined: value = "not_determined"
+        case .denied: value = "denied"
+        case .authorized: value = "authorized"
+        case .provisional: value = "provisional"
+        case .ephemeral: value = "ephemeral"
+        @unknown default: value = "unknown"
+        }
+        return ["status": value, "habilitada": status == .authorized || status == .provisional || status == .ephemeral]
     }
 
     static func refreshSchedule(dataStore: BookDataStore) async {
@@ -59,7 +87,8 @@ enum DailyQuestionNotificationService {
                     continue
                 }
 
-                let content = makeContent(for: question)
+                let analyticsID = UUID().uuidString
+                let content = makeContent(for: question, analyticsID: analyticsID)
                 let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
                 let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
                 let request = UNNotificationRequest(
@@ -68,7 +97,16 @@ enum DailyQuestionNotificationService {
                     trigger: trigger
                 )
 
-                try? await center.add(request)
+                do {
+                    try await center.add(request)
+                    AnalyticsService.track(AnalyticsEvent.notificacaoDiariaAgendada, properties: [
+                        "notificacao_id": analyticsID,
+                        "pergunta_numero": question.number,
+                        "agendada_para": ISO8601DateFormatter().string(from: fireDate)
+                    ])
+                } catch {
+                    // Keep the existing scheduling loop bounded even if the OS rejects a request.
+                }
                 scheduledCount += 1
             }
 
@@ -92,10 +130,8 @@ enum DailyQuestionNotificationService {
             }
         }
 
-        let store = DailyQuestionRotationStore.shared
         for notification in delivered where notification.request.identifier.hasPrefix(notificationPrefix) {
-            guard let number = notification.request.content.userInfo[questionNumberKey] as? Int else { continue }
-            store.markAsNotified(number)
+            registerDelivery(from: notification)
         }
     }
 
@@ -112,12 +148,33 @@ enum DailyQuestionNotificationService {
         }()
 
         guard let number else { return }
+        deliveryLock.lock()
+        defer { deliveryLock.unlock() }
         DailyQuestionRotationStore.shared.markAsNotified(number)
+
+        let id = analyticsID(for: notification)
+        let defaults = UserDefaults.standard
+        let minimumDate = Date().addingTimeInterval(-90 * 24 * 60 * 60).timeIntervalSince1970
+        var observed = (defaults.dictionary(forKey: observedDeliveryKey) as? [String: Double] ?? [:])
+            .filter { $0.value >= minimumDate }
+        guard observed[id] == nil else { return }
+        observed[id] = Date().timeIntervalSince1970
+        defaults.set(observed, forKey: observedDeliveryKey)
+        AnalyticsService.track(AnalyticsEvent.notificacaoDiariaEntregue, properties: [
+            "notificacao_id": id,
+            "pergunta_numero": number,
+            "entregue_em": ISO8601DateFormatter().string(from: notification.date)
+        ])
+    }
+
+    static func analyticsID(for notification: UNNotification) -> String {
+        notification.request.content.userInfo[analyticsIDKey] as? String
+            ?? notification.request.identifier
     }
 
     // MARK: - Private
 
-    private static func makeContent(for question: Question) -> UNMutableNotificationContent {
+    private static func makeContent(for question: Question, analyticsID: String) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = "Pergunta do dia — \(question.number)"
         content.subtitle = question.chapterTitle
@@ -125,6 +182,7 @@ enum DailyQuestionNotificationService {
         content.sound = .default
         content.userInfo = [
             questionNumberKey: question.number,
+            analyticsIDKey: analyticsID,
             "deepLink": QuestionDeepLinkURL.question(question.number).absoluteString
         ]
         return content

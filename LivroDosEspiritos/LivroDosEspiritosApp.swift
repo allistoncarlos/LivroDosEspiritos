@@ -15,6 +15,7 @@ struct LivroDosEspiritosApp: App {
                 .task {
                     await store.load()
                     startNotificationSetup()
+                    await DailyQuestionNotificationService.trackAuthorizationStatus()
                 }
                 .onOpenURL { url in
                     guard PendingQuestionNavigation.storeIfValid(url: url) else { return }
@@ -23,6 +24,7 @@ struct LivroDosEspiritosApp: App {
                 .onChange(of: scenePhase) { _, newPhase in
                     guard newPhase == .active else { return }
                     startNotificationSetup()
+                    Task { await DailyQuestionNotificationService.trackAuthorizationStatus() }
                 }
         }
     }

@@ -74,26 +74,44 @@ enum InstagramStoriesShareService {
         return .openedInstagramStories
     }
 
+    /// Reports the system share sheet's actual completion, cancellation or failure.
     @MainActor
-    static func presentSystemShareSheet(image: UIImage) {
-        presentSystemShareSheet(image: image, message: nil)
-    }
+    static func shareQuestion(_ question: Question, isDailyQuestion: Bool = false) -> Bool {
+        let properties: [String: Any] = [
+            "compartilhamento_id": UUID().uuidString,
+            "pergunta_numero": question.number,
+            "origem": isDailyQuestion ? "pergunta_do_dia" : "detalhe_pergunta"
+        ]
+        AnalyticsService.track(AnalyticsEvent.compartilhamentoIniciado, properties: properties)
 
-    /// Abre a folha nativa com a imagem e uma mensagem pronta para enviar.
-    @MainActor
-    static func presentSystemShareSheet(image: UIImage, message: String) {
-        presentSystemShareSheet(image: image, message: Optional(message))
-    }
+        guard let image = renderShareImage(for: question, isDailyQuestion: isDailyQuestion),
+              let presenter = topViewController() else {
+            AnalyticsService.track(AnalyticsEvent.compartilhamentoFalhou, properties: properties)
+            return false
+        }
 
-    @MainActor
-    private static func presentSystemShareSheet(image: UIImage, message: String?) {
+        let message = message(for: question, isDailyQuestion: isDailyQuestion)
         var activityItems: [Any] = [image]
-        if let message, !message.isEmpty {
+        if !message.isEmpty {
             activityItems.insert(message, at: 0)
         }
 
         let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-        guard let presenter = topViewController() else { return }
+        controller.completionWithItemsHandler = { activity, completed, _, error in
+            var outcomeProperties = properties
+            if let activity {
+                outcomeProperties["canal"] = activity.rawValue
+            }
+            let event: String
+            if error != nil {
+                event = AnalyticsEvent.compartilhamentoFalhou
+            } else if completed {
+                event = AnalyticsEvent.compartilhamentoConcluido
+            } else {
+                event = AnalyticsEvent.compartilhamentoCancelado
+            }
+            AnalyticsService.track(event, properties: outcomeProperties)
+        }
 
         if let popover = controller.popoverPresentationController {
             popover.sourceView = presenter.view
@@ -107,6 +125,7 @@ enum InstagramStoriesShareService {
         }
 
         presenter.present(controller, animated: true)
+        return true
     }
 
     static func message(for question: Question, isDailyQuestion: Bool = false) -> String {

@@ -47,6 +47,14 @@ final class WatchNotificationHandler: NSObject, UNUserNotificationCenterDelegate
             return
         }
 
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            AnalyticsService.track(AnalyticsEvent.notificacaoDiariaAberta, properties: [
+                "pergunta_numero": number,
+                "notificacao_id": userInfo["analyticsNotificationID"] as? String
+                    ?? response.notification.request.identifier
+            ])
+        }
+
         WatchPendingQuestionNavigation.store(questionNumber: number)
 
         Task { @MainActor in

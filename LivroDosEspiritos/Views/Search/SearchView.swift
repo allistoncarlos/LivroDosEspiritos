@@ -4,6 +4,7 @@ struct SearchView: View {
     @Environment(BookDataStore.self) private var store
     @Environment(\.isSearching) private var isSearching
     @State private var results: [SearchResult] = []
+    @State private var searchID: String?
     @Binding private var query: String
     private let installsSearchField: Bool
     private let showsCustomEmptyState: Bool
@@ -48,8 +49,10 @@ struct SearchView: View {
                     .listRowBackground(Color.clear)
             } else {
                 Section {
-                    ForEach(results) { result in
-                        NavigationLink(value: result.question) {
+                    ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
+                        NavigationLink {
+                            SearchResultDestination(question: result.question, searchID: searchID, position: index + 1)
+                        } label: {
                             SearchResultRow(result: result)
                         }
                     }
@@ -69,6 +72,7 @@ struct SearchView: View {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
                 results = []
+                searchID = nil
                 return
             }
 
@@ -81,18 +85,15 @@ struct SearchView: View {
 
             let matchingResults = await store.search(query)
             guard !Task.isCancelled else { return }
+            let id = UUID().uuidString
+            searchID = id
             results = matchingResults
 
-            do {
-                try await Task.sleep(for: .milliseconds(450))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else { return }
-
             AnalyticsService.track(AnalyticsEvent.buscaRealizada, properties: [
+                "busca_id": id,
                 "tamanho_termo": trimmed.count,
-                "resultados": matchingResults.count
+                "resultados": matchingResults.count,
+                "tem_resultados": !matchingResults.isEmpty
             ])
         }
     }
@@ -112,6 +113,26 @@ struct SearchView: View {
 
     private var resultsSummary: String {
         results.count == 1 ? "1 resultado" : "\(results.count) resultados"
+    }
+}
+
+private struct SearchResultDestination: View {
+    let question: Question
+    let searchID: String?
+    let position: Int
+    @State private var tracked = false
+
+    var body: some View {
+        QuestionDetailView(question: question)
+            .onAppear {
+                guard !tracked, let searchID else { return }
+                tracked = true
+                AnalyticsService.track(AnalyticsEvent.resultadoBuscaSelecionado, properties: [
+                    "busca_id": searchID,
+                    "pergunta_numero": question.number,
+                    "posicao": position
+                ])
+            }
     }
 }
 

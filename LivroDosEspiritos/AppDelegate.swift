@@ -29,9 +29,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
         DailyQuestionNotificationService.registerDelivery(from: notification)
 
-        if let number = PendingQuestionNavigation.questionNumber(from: userInfo) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let number = PendingQuestionNavigation.questionNumber(from: userInfo) {
             AnalyticsService.track(AnalyticsEvent.notificacaoDiariaAberta, properties: [
-                "pergunta_numero": number
+                "pergunta_numero": number,
+                "notificacao_id": DailyQuestionNotificationService.analyticsID(for: notification)
             ])
         }
 

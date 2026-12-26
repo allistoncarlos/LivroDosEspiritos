@@ -16,6 +16,7 @@ struct QuestionReaderView: View {
             Group {
                 if let question = store.question(number: currentQuestionNumber) {
                     WatchQuestionDetailView(question: question)
+                        .id(question.number)
                         .simultaneousGesture(longPressGesture)
                         .simultaneousGesture(horizontalSwipeGesture)
                 } else if store.loadError != nil {
@@ -134,71 +135,105 @@ struct QuestionReaderView: View {
 
 struct WatchQuestionDetailView: View {
     let question: Question
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var endVisible = false
+    @State private var readingTracked = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(question.partTitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(question.partTitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
 
-                Text("Cap. \(question.chapterNumber) — \(question.chapterTitle)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    Text("Cap. \(question.chapterNumber) — \(question.chapterTitle)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
 
-                if !question.section.isEmpty {
-                    Text(question.section)
-                        .font(.caption.weight(.semibold))
-                }
+                    if !question.section.isEmpty {
+                        Text(question.section)
+                            .font(.caption.weight(.semibold))
+                    }
 
-                Label("Pergunta", systemImage: "questionmark.circle")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(question.question)
-                    .font(.body.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if question.hasAnswer {
-                    Label("Resposta dos Espíritos", systemImage: "quote.opening")
+                    Label("Pergunta", systemImage: "questionmark.circle")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .padding(.top, 4)
 
-                    Text(question.answer)
-                        .font(.footnote)
-                }
+                    Text(question.question)
+                        .font(.body.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
 
-                if question.hasCommentary {
-                    Label("Comentário de Allan Kardec", systemImage: "text.book.closed")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+                    if question.hasAnswer {
+                        Label("Resposta dos Espíritos", systemImage: "quote.opening")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
 
-                    Text(question.commentary)
-                        .font(.footnote)
-                }
+                        Text(question.answer)
+                            .font(.footnote)
+                    }
 
-                if question.hasNotes {
-                    Label("Notas e adendos", systemImage: "note.text")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+                    if question.hasCommentary {
+                        Label("Comentário de Allan Kardec", systemImage: "text.book.closed")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
 
-                    ForEach(question.notes) { note in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(note.number). \(note.label)")
-                                .font(.caption2.weight(.semibold))
-                            Text(note.text)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        Text(question.commentary)
+                            .font(.footnote)
+                    }
+
+                    if question.hasNotes {
+                        Label("Notas e adendos", systemImage: "note.text")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+
+                        ForEach(question.notes) { note in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(note.number). \(note.label)")
+                                    .font(.caption2.weight(.semibold))
+                                Text(note.text)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    Color.clear.frame(height: 1)
+                        .background {
+                            GeometryReader { marker in
+                                Color.clear.preference(key: WatchReadingEndPositionKey.self,
+                                    value: marker.frame(in: .named("watchReadingViewport")).maxY)
+                            }
+                        }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 8)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
-            .padding(.bottom, 8)
+            .coordinateSpace(name: "watchReadingViewport")
+            .onPreferenceChange(WatchReadingEndPositionKey.self) { position in
+                endVisible = position >= 0 && position <= viewport.size.height + 1
+            }
         }
+        .task(id: endVisible && scenePhase == .active) {
+            guard endVisible, scenePhase == .active, !readingTracked else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard !Task.isCancelled, !readingTracked else { return }
+            readingTracked = true
+            AnalyticsService.track(AnalyticsEvent.leituraConcluida, properties: [
+                "pergunta_numero": question.number,
+                "criterio": "fim_visivel_5s"
+            ])
+        }
+    }
+}
+
+private struct WatchReadingEndPositionKey: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

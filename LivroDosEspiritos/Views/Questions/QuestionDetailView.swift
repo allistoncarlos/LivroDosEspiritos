@@ -5,28 +5,54 @@ struct QuestionDetailView: View {
 
     @State private var isPreparingShare = false
     @State private var shareErrorMessage: String?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var endVisible = false
+    @State private var readingTracked = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                questionBlock
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    questionBlock
 
-                if question.hasAnswer || question.isSpiritAnswerInCommentary {
-                    answerBlock
-                }
+                    if question.hasAnswer || question.isSpiritAnswerInCommentary {
+                        answerBlock
+                    }
 
-                if question.hasCommentary && !question.isSpiritAnswerInCommentary {
-                    commentaryBlock
-                }
+                    if question.hasCommentary && !question.isSpiritAnswerInCommentary {
+                        commentaryBlock
+                    }
 
-                if question.hasNotes {
-                    notesBlock
+                    if question.hasNotes {
+                        notesBlock
+                    }
+                    Color.clear.frame(height: 1)
+                        .background {
+                            GeometryReader { marker in
+                                Color.clear.preference(key: ReadingEndPositionKey.self,
+                                    value: marker.frame(in: .named("readingViewport")).maxY)
+                            }
+                        }
                 }
+                .padding()
             }
-            .padding()
+            .coordinateSpace(name: "readingViewport")
+            .onPreferenceChange(ReadingEndPositionKey.self) { position in
+                endVisible = position >= 0 && position <= viewport.size.height + 1
+            }
         }
         .bookTypography()
+        .task(id: endVisible && scenePhase == .active) {
+            guard endVisible, scenePhase == .active, !readingTracked else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard !Task.isCancelled, !readingTracked else { return }
+            readingTracked = true
+            AnalyticsService.track(AnalyticsEvent.leituraConcluida, properties: [
+                "pergunta_numero": question.number,
+                "criterio": "fim_visivel_5s"
+            ])
+        }
         .navigationTitle("Pergunta \(question.number)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -147,15 +173,18 @@ struct QuestionDetailView: View {
         Task { @MainActor in
             defer { isPreparingShare = false }
 
-            guard let image = InstagramStoriesShareService.renderShareImage(for: question) else {
+            guard InstagramStoriesShareService.shareQuestion(question) else {
                 shareErrorMessage = "Falha ao montar o card da pergunta."
                 return
             }
-
-            InstagramStoriesShareService.presentSystemShareSheet(
-                image: image,
-                message: InstagramStoriesShareService.message(for: question)
-            )
         }
+    }
+}
+
+private struct ReadingEndPositionKey: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
